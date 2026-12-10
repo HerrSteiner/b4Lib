@@ -103,4 +103,4 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-See [http://creativecommons.org/licenses/MIT](http://creativecommons.org/licenses/MIT) for more information.
+See [https://github.com/HerrSteiner/b4Lib?tab=MIT-1-ov-file](https://github.com/HerrSteiner/b4Lib?tab=MIT-1-ov-file) for more information.
