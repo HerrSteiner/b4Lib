@@ -1,0 +1,171 @@
+name: Build b4Lib
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_version:
+        description: 'Optional Deken version (e.g. 0.1.0); empty = binaries only'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Deliberately no push, pull_request, schedule or release trigger.
+env:
+  PD_VERSION: '0.56-2'
+  PDLIBBUILDER_VERSION: 'v0.7.0'
+
+jobs:
+  build:
+    name: ${{ matrix.target }} (Pd32)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            runner: ubuntu-22.04
+            packages: autoconf automake libtool gettext pkg-config libasound2-dev
+          - target: linux-arm64
+            runner: ubuntu-22.04
+            packages: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+          - target: linux-armv7
+            runner: ubuntu-22.04
+            packages: gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf
+          - target: windows-amd64
+            runner: ubuntu-22.04
+            packages: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          - target: macos-universal
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Linux toolchain
+        if: runner.os == 'Linux'
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl unzip file binutils $PACKAGES
+
+      - name: Fetch official Pd SDK and fallback builder
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/pd-sdk"
+          mkdir -p "$SDK"
+          curl --fail --location --retry 3 "https://msp.ucsd.edu/Software/pd-${PD_VERSION}.src.tar.gz" -o "$RUNNER_TEMP/pd-src.tar.gz"
+          tar -xzf "$RUNNER_TEMP/pd-src.tar.gz" -C "$SDK" --strip-components=1
+          test -f "$SDK/src/m_pd.h"
+          git clone --depth 1 --branch "$PDLIBBUILDER_VERSION" https://github.com/pure-data/pd-lib-builder.git "$RUNNER_TEMP/pd-lib-builder"
+          echo "PDINCLUDEDIR=$SDK/src" >> "$GITHUB_ENV"
+          echo "PDLIBBUILDER_DIR=$RUNNER_TEMP/pd-lib-builder" >> "$GITHUB_ENV"
+
+      - name: Obtain official Windows pd.dll
+        if: matrix.target == 'windows-amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 "https://msp.ucsd.edu/Software/pd-${PD_VERSION}.msw.zip" -o "$RUNNER_TEMP/pd-win.zip"
+          unzip -q "$RUNNER_TEMP/pd-win.zip" -d "$RUNNER_TEMP/pd-win"
+          dll=$(find "$RUNNER_TEMP/pd-win" -type f -iname pd.dll -print -quit)
+          test -n "$dll"
+          file "$dll"
+          echo "PDBINDIR=$(dirname "$dll")" >> "$GITHUB_ENV"
+
+      - name: Build matching headless Pd for native Linux tests
+        if: matrix.target == 'linux-amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pd-sdk"
+          if [ ! -x configure ]; then ./autogen.sh; fi
+          ./configure --disable-portaudio --disable-portmidi --disable-jack --disable-oss --disable-locales
+          make -C src -j2 pd
+          test -x "$PWD/src/pd"
+          "$PWD/src/pd" -version
+          echo "PD=$PWD/src/pd" >> "$GITHUB_ENV"
+
+      - name: Obtain official macOS Pd for native ARM64 tests
+        if: matrix.target == 'macos-universal'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 "https://msp.ucsd.edu/Software/pd-${PD_VERSION}.macos.zip" -o "$RUNNER_TEMP/pd-mac.zip"
+          ditto -x -k "$RUNNER_TEMP/pd-mac.zip" "$RUNNER_TEMP/pd-mac"
+          pd=$(find "$RUNNER_TEMP/pd-mac" -path '*/Contents/Resources/bin/pd' -print | sed -n '1p')
+          test -x "$pd"
+          "$pd" -version
+          echo "PD=$pd" >> "$GITHUB_ENV"
+
+      - name: Build, test and stage externals
+        run: python3 ci/build.py --target '${{ matrix.target }}'
+
+      - name: Upload installable library
+        uses: actions/upload-artifact@v4
+        with:
+          name: b4Lib-${{ matrix.target }}-Pd32
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  deken:
+    name: Prepare Deken packages (optional)
+    needs: build
+    if: inputs.package_version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: b4Lib-*-Pd32
+          path: downloads
+      - name: Package locally, without publishing
+        env:
+          PACKAGE_VERSION: ${{ inputs.package_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo 'Use a version such as 0.1.0'; exit 1; }
+          python -m pip install 'deken==0.10.22'
+          mkdir packages
+          for artifact in downloads/b4Lib-*-Pd32; do
+            test -d "$artifact/b4Lib"
+            # Run from separate directories so the generated files cannot overwrite each other.
+            (cd "$artifact" && deken package --version "$PACKAGE_VERSION" b4Lib/)
+            # Reject a missing or misidentified package; never silently label it architecture-neutral.
+            case "$artifact" in
+              *linux-amd64*) expected='(Linux-amd64-32)' ;;
+              *linux-arm64*) expected='(Linux-arm64-32)' ;;
+              *linux-armv7*) expected='(Linux-armv7-32)' ;;
+              *windows-amd64*) expected='(Windows-amd64-32)' ;;
+              *macos-universal*) expected='(Darwin-arm64-32)' ;;
+              *) exit 1 ;;
+            esac
+            shopt -s nullglob
+            dek=("$artifact"/*.dek)
+            [[ ${#dek[@]} == 1 ]] || { echo "Expected exactly one package in $artifact"; exit 1; }
+            if [[ "${dek[0]}" != *"$expected"* ]]; then
+              [[ "$artifact" == *linux-armv7* && "${dek[0]}" == *'(Linux-armv7l-32)'* ]] || { echo "Unexpected package architecture in $artifact: ${dek[0]}"; exit 1; }
+            fi
+            if [[ "$artifact" == *macos-universal* ]]; then
+              [[ "${dek[0]}" == *'(Darwin-amd64-32)'* ]] || { echo 'Missing Intel slice in Deken metadata'; exit 1; }
+            fi
+            cp "$artifact"/*.dek* packages/
+          done
+          ls -l packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b4Lib-deken-packages
+          path: packages/
+          if-no-files-found: error
+          retention-days: 30
