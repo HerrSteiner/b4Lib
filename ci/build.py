@@ -70,7 +70,7 @@ def verify_binary(path, target):
     if any(s.lower() not in description.lower() for s in expected):
         raise RuntimeError(f"Wrong architecture: {path}: {description}")
     if target == "macos-universal":
-        run(["lipo", "-verify_arch", "x86_64", "arm64", path])
+        run(["lipo",path, "-verify_arch", "x86_64", "arm64"])
     if target == "linux-armv7":
         header = output(["readelf", "-h", path])
         if "hard-float ABI" not in header:
