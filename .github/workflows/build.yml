@@ -37,7 +37,7 @@ jobs:
             packages: gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf
           - target: windows-amd64
             runner: ubuntu-22.04
-            packages: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+            packages: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 autoconf automake libtool gettext pkg-config
           - target: macos-universal
             runner: macos-15
     steps:
@@ -57,33 +57,33 @@ jobs:
       - name: Fetch official Pd SDK and fallback builder
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           SDK="$RUNNER_TEMP/pd-sdk"
-          mkdir -p "$SDK"
-          curl --fail --location --retry 3 "https://msp.ucsd.edu/Software/pd-${PD_VERSION}.src.tar.gz" -o "$RUNNER_TEMP/pd-src.tar.gz"
-          tar -xzf "$RUNNER_TEMP/pd-src.tar.gz" -C "$SDK" --strip-components=1
+          git clone --depth 1 --branch "$PD_VERSION" https://github.com/pure-data/pure-data.git "$SDK"
+          git -C "$SDK" rev-parse HEAD
           test -f "$SDK/src/m_pd.h"
           git clone --depth 1 --branch "$PDLIBBUILDER_VERSION" https://github.com/pure-data/pd-lib-builder.git "$RUNNER_TEMP/pd-lib-builder"
           echo "PDINCLUDEDIR=$SDK/src" >> "$GITHUB_ENV"
           echo "PDLIBBUILDER_DIR=$RUNNER_TEMP/pd-lib-builder" >> "$GITHUB_ENV"
 
-      - name: Obtain official Windows pd.dll
+      - name: Build matching Windows pd.dll from source
         if: matrix.target == 'windows-amd64'
         shell: bash
         run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 "https://msp.ucsd.edu/Software/pd-${PD_VERSION}.msw.zip" -o "$RUNNER_TEMP/pd-win.zip"
-          unzip -q "$RUNNER_TEMP/pd-win.zip" -d "$RUNNER_TEMP/pd-win"
-          dll=$(find "$RUNNER_TEMP/pd-win" -type f -iname pd.dll -print -quit)
-          test -n "$dll"
-          file "$dll"
-          echo "PDBINDIR=$(dirname "$dll")" >> "$GITHUB_ENV"
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/pd-sdk"
+          if [ ! -x configure ]; then ./autogen.sh; fi
+          ./configure --host=x86_64-w64-mingw32 --disable-asio --disable-portaudio --disable-portmidi --disable-jack --disable-locales
+          make -C src -j2 pd.dll
+          test -f "$PWD/src/pd.dll"
+          file "$PWD/src/pd.dll"
+          echo "PDBINDIR=$PWD/src" >> "$GITHUB_ENV"
 
       - name: Build matching headless Pd for native Linux tests
         if: matrix.target == 'linux-amd64'
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           cd "$RUNNER_TEMP/pd-sdk"
           if [ ! -x configure ]; then ./autogen.sh; fi
           ./configure --disable-portaudio --disable-portmidi --disable-jack --disable-oss --disable-locales
@@ -96,11 +96,40 @@ jobs:
         if: matrix.target == 'macos-universal'
         shell: bash
         run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 "https://msp.ucsd.edu/Software/pd-${PD_VERSION}.macos.zip" -o "$RUNNER_TEMP/pd-mac.zip"
-          ditto -x -k "$RUNNER_TEMP/pd-mac.zip" "$RUNNER_TEMP/pd-mac"
-          pd=$(find "$RUNNER_TEMP/pd-mac" -path '*/Contents/Resources/bin/pd' -print | sed -n '1p')
-          test -x "$pd"
+          set -euxo pipefail
+          archive="$RUNNER_TEMP/pd-mac.zip"
+          unpack="$RUNNER_TEMP/pd-mac"
+          mount="$RUNNER_TEMP/pd-mount"
+          curl --fail --location --retry 3 "https://msp.ucsd.edu/Software/pd-${PD_VERSION}.macos.zip" -o "$archive"
+          mkdir -p "$unpack"
+          ditto -x -k "$archive" "$unpack"
+          app=$(find "$unpack" -type d -name 'Pd*.app' -print | sed -n '1p')
+          if [ -z "$app" ]; then
+            dmg=$(find "$unpack" -type f -iname '*.dmg' -print | sed -n '1p')
+            if [ -z "$dmg" ]; then
+              ls -laR "$unpack"
+              echo "::error::No Pd application or disk image found in archive"
+              exit 1
+            fi
+            mkdir -p "$mount"
+            hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+            trap 'hdiutil detach "$mount" || true' EXIT
+            app=$(find "$mount" -type d -name 'Pd*.app' -print | sed -n '1p')
+            if [ -z "$app" ]; then
+              ls -la "$mount"
+              echo "::error::No Pd application found on disk image"
+              exit 1
+            fi
+            ditto "$app" "$unpack/Pd.app"
+            app="$unpack/Pd.app"
+          fi
+          pd="$app/Contents/Resources/bin/pd"
+          if [ ! -x "$pd" ]; then
+            ls -laR "$app/Contents"
+            echo "::error::Pd executable missing: $pd"
+            exit 1
+          fi
+          file "$pd"
           "$pd" -version
           echo "PD=$pd" >> "$GITHUB_ENV"
 
