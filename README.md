@@ -7,7 +7,7 @@ a collection of externals and abstractions for Pure Data
 access to rows in a text object like [text get] but with a fractional index, interpolating the values of two rows if possible. Works best when all rows are made of the same amount of floats. Great for creating a macro controller or control additive synthesis.
   
 **[b4Lib/rhythm]** 
-rhythm pattern generator inspired, not based on, the monorhythm external of the Motex library. Distributes a pattern over a certain amount of clock ticks. Unlike Euclidian systems the pattern can be defined and more than consequent beats. Externally clocked. Changes can be queued.
+rhythm pattern generator inspired by, not based on, the monorhythm external of the Motex library. Distributes a pattern over a certain amount of clock ticks. Unlike Euclidian systems the pattern can be defined and more than consequent beats. Externally clocked. Changes can be queued.
   
   
 *abstractions:*  
