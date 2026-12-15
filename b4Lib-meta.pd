@@ -1,10 +1,10 @@
 #N canvas 284 218 400 200 12;
-#N canvas 100 100 539 272 META 0;
+#N canvas 100 100 539 272 META 1;
 #X text 10 10 NAME b4Lib;
 #X text 10 30 VERSION 0.1.0;
 #X text 10 50 AUTHOR Malte Steiner;
 #X text 10 70 LICENSE MIT;
-#X text 10 100 DESCRIPTION Objects and abstractions for generative music and DSP;
-#X text 10 151 KEYWORDS control signal generative sequencing DSP;
 #X text 10 188 WEBSITE https://github.com/HerrSteiner/b4Lib;
+#X text 10 151 KEYWORDS control generative sequencing;
+#X text 10 100 DESCRIPTION Objects and abstractions for generative music;
 #X restore 20 20 pd META;
