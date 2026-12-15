@@ -14,3 +14,5 @@ rhythm pattern generator inspired by, not based on, the monorhythm external of t
   
 **[b4Lib/midiclock]** 
 takes in external Midiclock and processed clock  messages to beats. Handles also MMC (Midi Machine Control) messages so you can reset your sequencers.
+
+b4Lib v0.1.0 is available through Pure Data's deken
