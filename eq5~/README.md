@@ -8,7 +8,7 @@ The display spans 20 Hz to the lower of 20 kHz and 0.49 × sample rate.
 
 ## Build and installation
 
-Place this **eq5** folder beside **rhythm** and **textmorph** in b4Lib.
+Place this **eq5~** folder beside **rhythm** and **textmorph** in b4Lib.
 The current b4Lib workflow discovers the Makefile, builds the binary, runs native
 tests and stages the help patch, Tcl script and README with the binary.
 Run the existing **Build b4Lib** workflow manually. No workflow edit or
