@@ -38,6 +38,31 @@ def check_values(log, label, expected, repetitions=1):
             assert isclose(float(value), reference, abs_tol=0.0001), (row, expected)
 
 
+# Inspect startup state before any live edits. Both channel counts use the
+# same six-number row, including when a mono object retains a link setting.
+result = run_patch(r"""#N canvas 0 0 790 390 12;
+#X obj 20 20 loadbang;
+#X msg 20 50 \; startup dump \; pd quit;
+#X obj 20 90 r startup;
+#X obj 20 135 limiter~ 2 -1 -6;
+#X obj 20 175 print partial;
+#X obj 250 135 limiter~ 1 -2.5 -8 0.5 90 2 0;
+#X obj 250 175 print mono;
+#X obj 500 135 limiter~ 2 -1 -6 2 120 4 1;
+#X obj 500 175 print stereo;
+#X connect 0 0 1 0;
+#X connect 2 0 3 0;
+#X connect 2 0 5 0;
+#X connect 2 0 7 0;
+#X connect 3 4 4 0;
+#X connect 5 2 6 0;
+#X connect 7 4 8 0;
+""")
+check_values(result, "partial", [-1, -6, 0, 100, 0, 1])
+check_values(result, "mono", [-2.5, -8, 0.5, 90, 2, 0])
+check_values(result, "stereo", [-1, -6, 2, 120, 4, 1])
+
+
 # The CI smoke test uses the installed namespace. Run the same patch here
 # against the just-built file before CI stages the library.
 smoke = (MODULE / "tests/smoke.pd").read_text().replace("b4Lib/limiter~", "limiter~")

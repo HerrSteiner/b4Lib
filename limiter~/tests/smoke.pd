@@ -29,7 +29,7 @@
 #X obj 257 185 delay 85;
 #X obj 30 460 delay 90;
 #X msg 30 500 \; pd quit;
-#X obj 755 435 b4Lib/limiter~ 1;
+#X obj 680 435 b4Lib/limiter~ 1 -2 -5 3 90 2 0;
 #X connect 0 0 1 0;
 #X connect 0 0 27 0;
 #X connect 0 0 28 0;

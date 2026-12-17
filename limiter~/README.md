@@ -5,6 +5,25 @@ patch sample rate and uses no lookahead, oversampling or true-peak estimation.
 Each instance has its own detector state. Right-click the object and choose
 **Help** for a stereo example with meters and a stored preset.
 
+## Creation arguments
+
+```
+[b4Lib/limiter~ channels ceiling threshold attack release softknee link]
+```
+
+Use `1` for mono or `2` for stereo. With no arguments the object starts in
+mono. You can stop after any argument and the remaining controls use the
+defaults in the table below. Supply the channel count whenever you include
+control values. Each value uses the same range as its inlet.
+
+- `[b4Lib/limiter~ 2 -1 -6]` sets the stereo ceiling to −1 dBFS and threshold to −6 dBFS.
+- `[b4Lib/limiter~ 2 -1 -6 2 120 4 1]` also sets a 2 ms attack, 120 ms release,
+  4 dB knee and linked stereo detection.
+
+To turn a preset into startup settings, paste the six numbers from `dump`
+after the channel count. Live edits affect the current instance. Reopening
+the patch uses the values written in the object box.
+
 ## Connections
 
 | Object | Inlets from left to right | Outlets from left to right |

@@ -49,8 +49,8 @@
 #X text 646 394 The last outlet sends a list on dump., f 47;
 #X text 646 424 Recall sends the row to inlet 1 and refreshes the controls., f 47;
 #X text 646 471 GR is 0 dB at rest and drops as the limiter reduces gain., f 47;
-#X text 30 524 [b4Lib/limiter~] or [b4Lib/limiter~ 1] = mono. [b4Lib/limiter~ 2] = stereo. The six controls follow the audio inlets.;
-#X text 30 552 Presets use ceiling and threshold in dBFS \, attack and release in ms \, softknee width in dB and link (0 or 1).;
+#X text 30 524 [b4Lib/limiter~] defaults to mono. Start with 1 or 2 channels \, then add controls in inlet order. Trailing values are optional.;
+#X text 30 552 [b4Lib/limiter~ 2 -1 -6 2 120 4 1] = stereo + ceiling and threshold (dBFS) \, attack and release (ms) \, softknee (dB) and link.;
 #X text 30 580 Lowering threshold raises drive. An attack above zero lets brief peaks recover faster. The ceiling applies immediately.;
 #X text 30 608 Send a control name and value to inlet 1 or a float to its own inlet. Mono stores link for stereo recall.;
 #X text 30 636 No lookahead or oversampling. Sample peaks are limited at the current Pd rate.;

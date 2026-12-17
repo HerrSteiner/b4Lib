@@ -154,17 +154,28 @@ static void *limiter_new(t_symbol *name, int argc, t_atom *argv)
 {
     (void)name;
     const t_float channels = argc ? atom_getfloat(argv) : 1;
-    if (argc > 1 || (channels != 1 && channels != 2)) {
+    if (channels != 1 && channels != 2) {
         pd_error(NULL, "b4Lib/limiter~: expected 1 (mono) or 2 (stereo)");
         return NULL;
     }
+    if (argc > 1 + LIM_PARAMETERS) {
+        pd_error(NULL, "b4Lib/limiter~: expected channels ceiling threshold attack release softknee link");
+        return NULL;
+    }
+    /* A creation-time preset can omit trailing controls. Validate before
+       allocating the Pd object, its ports or the meter clock. */
+    const int supplied = argc ? argc - 1 : 0;
+    for (int i = 0; i < supplied; ++i)
+        if (!valid_control(NULL, i, argv + 1 + i))
+            return NULL;
+
     Limiter *x = (Limiter *)pd_new(limiter_class);
     x->channels = (int)channels;
     x->meter_clock = clock_new(x, (t_method)meter_tick);
     if (x->channels == 2)
         signalinlet_new(&x->obj, 0);
     for (int i = 0; i < LIM_PARAMETERS; ++i) {
-        x->params[i] = controls[i].initial;
+        x->params[i] = i < supplied ? atom_getfloat(argv + 1 + i) : controls[i].initial;
         inlet_new(&x->obj, &x->obj.ob_pd, &s_float, gensym(controls[i].name));
     }
     for (int i = 0; i < x->channels; ++i)
