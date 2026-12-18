@@ -1,0 +1,13 @@
+#N canvas 40 40 500 350 12;
+#X obj 20 24 loadbang;
+#X msg 20 66 0 \, -3 \, -3 \, -120 \, 1 \, -6.5;
+#X obj 20 140 b4Lib/grmeter;
+#X obj 175 140 b4Lib/grmeter 20 150 0 b4-gr-test GR-R;
+#X msg 260 65 \; b4-gr-test -18;
+#X obj 338 114 delay 20;
+#X msg 338 152 \; pd quit;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 0 0 4 0;
+#X connect 0 0 5 0;
+#X connect 5 0 6 0;
