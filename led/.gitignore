@@ -1,0 +1,9 @@
+*.o
+*.pd_linux
+*.pd_darwin
+*.dll
+*.dylib
+*.so
+*.d
+pd-lib-builder/
+tests/test_core
