@@ -7,8 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Positional creation arguments, save format and dialog order. */
-enum { INITIAL, SIZE, SHAPE, VALUE_A, VALUE_B, COLOR_A, COLOR_B, RECEIVE, NARGS };
+/* Keep the original eight fields in place. The style suffix is optional. */
+enum { INITIAL, SIZE, SHAPE, VALUE_A, VALUE_B, COLOR_A, COLOR_B, RECEIVE,
+       STROKE_WIDTH, STROKE_COLOR, LABEL_TEXT, LABEL_X, LABEL_Y,
+       LABEL_FONT, LABEL_SIZE, LABEL_COLOR, NARGS };
+enum { BASE_ARGS = STROKE_WIDTH, STYLE_ARGS = NARGS - BASE_ARGS };
+static t_atom defaults[NARGS];
 enum { NAME_LIMIT = 240, MIN_SIZE = 8, MAX_SIZE = 2048 };
 static const char *const shapes[] = {"circle","square","up","down","left","right"};
 static t_class *led_class, *input_class;
@@ -25,7 +29,7 @@ struct Led {
     t_atom options[NARGS];
     LedRange range;
     LedInput input;
-    t_symbol *bound, *id;
+    t_symbol *bound, *id, *shown_label;
     t_float raw;
     double clipped;
     unsigned rgb, painted;
@@ -35,13 +39,14 @@ struct Led {
 /* Use the grmeter convention for names that are ambiguous in FUDI or Pd
    files. In particular a local receive name must survive reopening in a
    different canvas before its dollar arguments are evaluated. */
-static t_symbol *pack_name(const char *s)
+static t_symbol *pack_text(const char *s)
 {
     static const char digits[] = "0123456789abcdef";
     char buf[2*NAME_LIMIT + 2];
     size_t n = strlen(s);
     if (!n || n > NAME_LIMIT) return gensym("empty");
-    if (strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-+.") == n
+    if (strcmp(s, "empty") &&
+        strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-+.") == n
         && strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", s[0]))
         return gensym(s);
     buf[0] = '@';
@@ -54,7 +59,7 @@ static t_symbol *pack_name(const char *s)
     return gensym(buf);
 }
 
-static t_symbol *unpack_name(t_symbol *name)
+static t_symbol *unpack_text(t_symbol *name)
 {
     const char *s = name->s_name;
     if (*s != '@') return name;
@@ -73,7 +78,7 @@ static t_symbol *unpack_name(t_symbol *name)
 
 static void bind_input(Led *x)
 {
-    t_symbol *raw = unpack_name(atom_getsymbol(x->options+RECEIVE));
+    t_symbol *raw = unpack_text(atom_getsymbol(x->options+RECEIVE));
     t_symbol *s = raw && raw != gensym("empty") ?
         canvas_realizedollar(x->owner, raw) : NULL;
     if (s == &s_ || s == x->id) s = NULL;
@@ -111,15 +116,19 @@ static int read_options(t_atom *dst, int argc, const t_atom *argv)
                 atom_getsymbol(a) != gensym(shapes[k])) ++k;
             if (k == sizeof shapes / sizeof *shapes) return 0;
             dst[i] = *a;
-        } else if (i == COLOR_A || i == COLOR_B) {
+        } else if (i == COLOR_A || i == COLOR_B || i == STROKE_COLOR || i == LABEL_COLOR) {
             const char *s = atom_getsymbol(a)->s_name;
             if (*s != '#' || strlen(s) != 7 ||
                 strspn(s+1, "0123456789abcdefABCDEF") != 6) return 0;
             dst[i] = *a;
-        } else if (i == RECEIVE) {
-            t_symbol *s = unpack_name(atom_gensym(a));
+        } else if (i == RECEIVE || i == LABEL_TEXT || i == LABEL_FONT) {
+            t_symbol *token = atom_gensym(a);
+            t_symbol *s = unpack_text(token);
             if (!s || strlen(s->s_name) > NAME_LIMIT) return 0;
-            SETSYMBOL(dst+i, pack_name(s->s_name));
+            /* An encoded label can literally read "empty". */
+            if (token == gensym("empty") || (i == RECEIVE && s == gensym("empty")))
+                SETSYMBOL(dst+i, gensym("empty"));
+            else SETSYMBOL(dst+i, pack_text(s->s_name));
         } else {
             t_float f;
             if (a->a_type == A_FLOAT) f = atom_getfloat(a);
@@ -133,8 +142,15 @@ static int read_options(t_atom *dst, int argc, const t_atom *argv)
                 f = (t_float)d;
             } else return 0;
             if (!isfinite(f)) return 0;
-            if (i == SIZE && (f < MIN_SIZE || f > MAX_SIZE || (int)f != f))
-                return 0;
+            int low, high;
+            switch (i) {
+            case SIZE: low = MIN_SIZE; high = MAX_SIZE; break;
+            case STROKE_WIDTH: low = 0; high = MAX_SIZE; break;
+            case LABEL_X: case LABEL_Y: low = -4096; high = 4096; break;
+            case LABEL_SIZE: low = 6; high = 72; break;
+            default: SETFLOAT(dst+i, f); continue;
+            }
+            if (f < low || f > high || (int)f != f) return 0;
             SETFLOAT(dst+i, f);
         }
     }
@@ -150,6 +166,15 @@ static void configure(Led *x)
     x->range.rgb_b = (unsigned)strtoul(atom_getsymbol(a+COLOR_B)->s_name+1, NULL, 16);
     x->clipped = led_clip(x->raw, &x->range);
     x->rgb = led_rgb(x->clipped, &x->range);
+    x->shown_label = atom_getsymbol(a+LABEL_TEXT);
+    if (x->shown_label != gensym("empty")) {
+        t_symbol *literal = unpack_text(x->shown_label);
+        if (strchr(literal->s_name, '$')) {
+            t_symbol *expanded = canvas_realizedollar(x->owner, literal);
+            if (expanded && strlen(expanded->s_name) <= NAME_LIMIT)
+                x->shown_label = pack_text(expanded->s_name);
+        }
+    }
     bind_input(x);
 }
 
@@ -194,10 +219,22 @@ static void draw(Led *x)
 {
     if (!x->visible) return;
     t_glist *g = x->owner;
-    pdgui_vmess("::b4led::draw", "cs iiiiii sk", glist_getcanvas(g), x->id->s_name,
+    /* No style data in the value-update path. An ordinary unstyled LED
+       sends an empty list even on a full draw. */
+    t_atom style[STYLE_ARGS];
+    int count = 0;
+    if (x->shown_label != gensym("empty")) {
+        count = STYLE_ARGS;
+        memcpy(style, x->options+BASE_ARGS, sizeof style);
+        SETSYMBOL(style+(LABEL_TEXT-BASE_ARGS), x->shown_label);
+    } else if (atom_getfloat(x->options+STROKE_WIDTH) > 0) {
+        count = 2;
+        memcpy(style, x->options+BASE_ARGS, 2 * sizeof(*style));
+    }
+    pdgui_vmess("::b4led::draw", "cs iiiiii sk A", glist_getcanvas(g), x->id->s_name,
         text_xpix(&x->obj, g), text_ypix(&x->obj, g), zoom(g),
         (int)atom_getint(x->options+SIZE), x->selected, glist_istoplevel(g),
-        atom_getsymbol(x->options+SHAPE)->s_name, (int)x->rgb);
+        atom_getsymbol(x->options+SHAPE)->s_name, (int)x->rgb, count, style);
     x->painted = x->rgb;
 }
 
@@ -251,6 +288,12 @@ static const t_widgetbehavior behavior = {
     getrect, displace, select_widget, NULL, delete_widget, visibility, NULL
 };
 
+static int option_equal(const t_atom *a, const t_atom *b)
+{
+    return a->a_type == b->a_type && (a->a_type == A_FLOAT ?
+        atom_getfloat(a) == atom_getfloat(b) : atom_getsymbol(a) == atom_getsymbol(b));
+}
+
 static void led_save(t_gobj *obj, t_binbuf *b)
 {
     Led *x = (Led *)obj;
@@ -261,7 +304,10 @@ static void led_save(t_gobj *obj, t_binbuf *b)
     for_text(a, x->options);
     binbuf_addv(b, "ssiis", gensym("#X"), gensym("obj"),
                 x->obj.te_xpix, x->obj.te_ypix, name);
-    binbuf_add(b, NARGS, a);
+    int n = NARGS;
+    while (n > BASE_ARGS && option_equal(x->options+n-1, defaults+n-1))
+        --n;
+    binbuf_add(b, n, a);
     binbuf_addsemi(b);
 }
 
@@ -278,15 +324,15 @@ static void apply(Led *x, t_symbol *sel, int argc, t_atom *argv)
 {
     (void)sel;
     t_atom next[NARGS];
-    if (argc != NARGS || !read_options(next, argc, argv)) {
+    /* Accept the original Properties message and preserve any new options. */
+    memcpy(next, x->options, sizeof next);
+    if (argc < BASE_ARGS || !read_options(next, argc, argv)) {
         pd_error(x, "led: invalid properties");
         return;
     }
     int changed = 0;
     for (int i = 0; i < NARGS; ++i)
-        if (next[i].a_type == A_FLOAT ?
-            atom_getfloat(next+i) != atom_getfloat(x->options+i) :
-            atom_getsymbol(next+i) != atom_getsymbol(x->options+i)) changed = 1;
+        if (!option_equal(next+i, x->options+i)) changed = 1;
     if (!changed) return;
     pd_undo_set_objectstate(x->owner, &x->obj.ob_pd, gensym("_apply"),
                             NARGS, x->options, NARGS, next);
@@ -329,14 +375,7 @@ static void *led_new(t_symbol *sel, int argc, t_atom *argv)
     x->input.pd = input_class;
     x->input.led = x;
     t_atom *a = x->options;
-    SETFLOAT(a+INITIAL, 0);
-    SETFLOAT(a+SIZE, 20);
-    SETSYMBOL(a+SHAPE, gensym("circle"));
-    SETFLOAT(a+VALUE_A, 0);
-    SETFLOAT(a+VALUE_B, 1);
-    SETSYMBOL(a+COLOR_A, gensym("#000000"));
-    SETSYMBOL(a+COLOR_B, gensym("#ff0000"));
-    SETSYMBOL(a+RECEIVE, gensym("empty"));
+    memcpy(a, defaults, sizeof defaults);
     if (!read_options(a, argc, argv)) {
         pd_error(x, "led: invalid creation arguments (see led-help.pd)");
         pd_free(&x->obj.ob_pd);
@@ -361,6 +400,24 @@ __declspec(dllexport)
 #endif
 void led_setup(void)
 {
+    t_atom *a = defaults;
+    SETFLOAT(a+INITIAL, 0);
+    SETFLOAT(a+SIZE, 20);
+    SETSYMBOL(a+SHAPE, gensym("circle"));
+    SETFLOAT(a+VALUE_A, 0);
+    SETFLOAT(a+VALUE_B, 1);
+    SETSYMBOL(a+COLOR_A, gensym("#000000"));
+    SETSYMBOL(a+COLOR_B, gensym("#ff0000"));
+    SETSYMBOL(a+RECEIVE, gensym("empty"));
+    SETFLOAT(a+STROKE_WIDTH, 0);
+    SETSYMBOL(a+STROKE_COLOR, gensym("#000000"));
+    SETSYMBOL(a+LABEL_TEXT, gensym("empty"));
+    SETFLOAT(a+LABEL_X, 0);
+    SETFLOAT(a+LABEL_Y, -10);
+    SETSYMBOL(a+LABEL_FONT, gensym("Pd"));
+    SETFLOAT(a+LABEL_SIZE, 12);
+    SETSYMBOL(a+LABEL_COLOR, gensym("#000000"));
+
     input_class = class_new(gensym("_b4led_input"), NULL, NULL,
                             sizeof(LedInput), CLASS_PD, 0);
     class_addfloat(input_class, received);

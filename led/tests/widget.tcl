@@ -21,6 +21,7 @@ proc ::ledtest::test {} {
     set top [winfo toplevel $c]
     if {[::b4led::editing $top]} {pdsend "$top editmode 0"; waitGUI}
     check {[$c itemcget $id.body -fill] eq "#800000"}
+    check {[$c itemcget $id.body -outline] eq "" && ![llength [$c find withtag $id.label]]}
     check {[$c itemcget $byX(160).body -fill] eq "#808080"}
     check {[$c itemcget $byX(240).body -fill] eq "#800080"}
     check {[$c itemcget $byX(310).body -fill] eq "#342211"}
@@ -63,6 +64,43 @@ proc ::ledtest::test {} {
     set w .$id
     check {[winfo exists $w]}
     check {$opt($w,initial) == 0.5 && $opt($w,size) == 20}
+    check {$opt($w,label) eq "" && $opt($w,stroke) == 0 && $opt($w,outline) eq "#000000"}
+    foreach f [list $w.outline.stroke $w.outline.outline $w.outline.pickoutline \
+                    $w.label.text $w.label.dx $w.label.dy $w.label.family $w.label.fontsize \
+                    $w.label.color.ink $w.label.color.pickink] {
+        check {[winfo ismapped $f]}
+        set other [winfo containing [expr {[winfo rootx $f]+[winfo width $f]/2}] \
+                                   [expr {[winfo rooty $f]+[winfo height $f]/2}]]
+        check {$other eq $f || [string first "$f." $other] == 0}
+    }
+    # First test each feature independently, including literal text.
+    set opt($w,label) {empty}
+    $w.buttons.apply invoke
+    waitGUI
+    check {[$c itemcget $id.label -text] eq "empty" && [$c itemcget $id.body -outline] eq ""}
+    set opt($w,label) {}
+    set opt($w,stroke) 2
+    $w.buttons.apply invoke
+    waitGUI
+    check {![llength [$c find withtag $id.label]] && [$c itemcget $id.body -outline] eq "#000000"}
+    check {[$c itemcget $id.body -width] == 2 && [$c find withtag $id] ne {}}
+    check {[llength [$c find withtag $id]] == [llength $items]}
+    set opt($w,stroke) 0
+    set opt($w,outline) #102030
+    set opt($w,label) {$0-gate}
+    $w.buttons.apply invoke
+    waitGUI
+    check {[regexp {^[0-9]+-gate$} [$c itemcget $id.label -text]]}
+    check {[$c itemcget $id.body -outline] eq ""}
+    check {$opt($w,label) eq {$0-gate}}
+    set text {Grøn Å [clock], {B}; 50%}
+    set opt($w,label) $text
+    set opt($w,dx) -4
+    set opt($w,dy) -12
+    set opt($w,family) {DejaVu Sans}
+    set opt($w,fontsize) 14
+    set opt($w,ink) #224466
+    set opt($w,stroke) 2
     set opt($w,receive) {$0-led}
     set opt($w,ca) #00ff00
     set opt($w,cb) #0000ff
@@ -70,6 +108,8 @@ proc ::ledtest::test {} {
     set opt($w,b) 2
     ::b4led::preview $w
     check {[llength [$w.range.ramp find withtag sample]] == 1}
+    check {[$w.label.sample itemcget sampleLabel -text] eq $text}
+    check {[$w.range.ramp itemcget sample -outline] eq "#102030"}
     $w.buttons.apply invoke
     waitGUI
     check {[$c itemcget $id.body -fill] eq "#00ff00"}
@@ -79,8 +119,32 @@ proc ::ledtest::test {} {
         $w.buttons.apply invoke
         waitGUI
         check {[$c type $id.body] eq $expected}
+        check {[$c itemcget $id.body -width] == 2 && [$c itemcget $id.body -outline] eq "#102030"}
+        check {[$c itemcget $id.label -text] eq $text && [$c itemcget $id.label -fill] eq "#224466"}
+        check {[$c coords $id.label] eq {46.0 88.0}}
+        check {[lindex [$c itemcget $id.label -font] 1] == -14}
+        set before [$c find withtag $id]
+        foreach v {2 0 -2} color {#00ff00 #008080 #0000ff} {
+            pdsend "b4-in $v"
+            waitGUI
+            check {[$c itemcget $id.body -fill] eq $color && [$c find withtag $id] eq $before}
+            check {[$c itemcget $id.body -outline] eq "#102030" && [$c itemcget $id.body -width] == 2}
+            check {[$c itemcget $id.label -text] eq $text && [$c itemcget $id.label -fill] eq "#224466"}
+        }
     }
     check {$opt($w,receive) eq {$0-led}}
+    check {$opt($w,label) eq $text && $opt($w,family) eq "DejaVu Sans"}
+    set opt($w,label) {}
+    set opt($w,stroke) 0
+    $w.buttons.apply invoke
+    waitGUI
+    check {![llength [$c find withtag $id.label]] && [$c itemcget $id.body -outline] eq ""}
+    pdsend "$top undo"
+    waitGUI
+    check {$opt($w,label) eq $text && [$c itemcget $id.body -width] == 2}
+    check {[$c itemcget $id.label -text] eq $text}
+    pdsend "b4-in 2"
+    waitGUI
     pdsend "b4-local -2"
     waitGUI
     check {[$c itemcget $id.body -fill] eq "#0000ff"}
@@ -122,6 +186,11 @@ proc ::ledtest::test {} {
         event generate $c <ButtonRelease-1> -x $x -y $y
         waitGUI
         check {$ui($id,size) == $n+12 && $ui($id,x) == 50*$ui($id,z)}
+        check {[$c itemcget $id.body -width] == 2*$z}
+        lassign [$c coords $id.label] lx ly
+        check {$lx == 46*$z && $ly == 88*$z}
+        check {[$c itemcget $id.label -text] eq $text}
+        check {abs([lindex [$c itemcget $id.label -font] 1]) >= 12*$z}
         check {![llength [$c find withtag b4led_preview]]}
     }
     pdsend "$top undo"
@@ -138,7 +207,9 @@ proc ::ledtest::test {} {
     set f [open saved.pd]
     set saved [read $f]
     close $f
+    regsub -all {\s+} $saved " " saved
     check {[string first {b4Lib/led 0.5 44 right 2 -2 #00ff00 #0000ff @24302d6c6564} $saved] >= 0}
+    check {[string first "2 #102030 [::b4led::encode $text] -4 -12 [::b4led::encode {DejaVu Sans}] 14 #224466" $saved] >= 0}
     pdsend "$top done-popup 0 [expr {55*$ui($id,z)}] [expr {105*$ui($id,z)}]"
     waitGUI
     check {[winfo exists $w]}

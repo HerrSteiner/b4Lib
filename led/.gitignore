@@ -5,5 +5,6 @@
 *.dylib
 *.so
 *.d
+*.swp
 pd-lib-builder/
 tests/test_core

@@ -4,7 +4,7 @@ namespace eval ::b4led {
     variable ui
     variable drag
     variable opt
-    variable fields {initial size shape a b ca cb receive}
+    variable fields {initial size shape a b ca cb receive stroke outline label dx dy family fontsize ink}
     variable shapes {circle square up down left right}
     variable labels {Circle Square {Triangle up} {Triangle down} {Triangle left} {Triangle right}}
 }
@@ -14,7 +14,16 @@ proc ::b4led::color {c id rgb} {
     if {[winfo exists $c]} {$c itemconfigure $id.body -fill $rgb}
 }
 
-proc ::b4led::shape {c kind x y side rgb tags} {
+proc ::b4led::shape {c kind x y side rgb tags {width 0} {outline {}}} {
+    # Tk centers its outline on the path. Inset that path to keep the
+    # footprint fixed. Explicitly clear the outline for zero-width strokes.
+    if {$width > 0} {
+        set x [expr {$x+0.5*$width}]
+        set y [expr {$y+0.5*$width}]
+        set side [expr {$side-$width}]
+    } else {
+        set outline {}
+    }
     set r [expr {$x+$side}]
     set b [expr {$y+$side}]
     set u [expr {$x+$side*0.5}]
@@ -28,7 +37,21 @@ proc ::b4led::shape {c kind x y side rgb tags} {
         right  {set spec [list polygon $x $y $r $v $x $b]}
         default {return}
     }
-    $c create {*}$spec -fill $rgb -outline {} -width 0 -tags $tags
+    if {$width && [lindex $spec 0] eq "polygon"} {lappend spec -joinstyle round}
+    $c create {*}$spec -fill $rgb -outline $outline -width $width -tags $tags
+}
+
+proc ::b4led::caption {c tags x y text family pixels ink} {
+    if {$text eq ""} {return}
+    if {$family eq "Pd" || $family eq ""} {
+        set family [font actual TkFixedFont -family]
+        if {[info exists ::font_family]} {set family $::font_family}
+    }
+    # Insert literal text separately. Pd's zoom wrapper scans the create
+    # arguments for option names, which can occur in user-entered labels.
+    set item [$c create text $x $y -anchor w -font [list $family [expr {-$pixels}] normal] \
+        -fill $ink -tags $tags]
+    $c insert $item 0 $text
 }
 
 proc ::b4led::cancel {c} {
@@ -124,13 +147,25 @@ bind B4LedGrip <ButtonRelease-1> {if {[::b4led::grip %W end %x %y]} break}
 bind B4LedGrip <Escape> {::b4led::cancel %W}
 bind B4LedMode <<EditMode>> {::b4led::mode %W}
 
-proc ::b4led::draw {c id x y z size selected topLevel kind rgb} {
+proc ::b4led::draw {c id x y z size selected topLevel kind rgb style} {
     variable ui
     erase $id
     if {![winfo exists $c]} {return}
     foreach k {c x y z size} {set ui($id,$k) [set $k]}
     set side [expr {$size*$z}]
-    shape $c $kind $x $y $side $rgb [list $id $id.body]
+    if {[llength $style]} {
+        lassign $style stroke outline label dx dy family fontsize ink
+        # Leave space for the fill even on the smallest triangle. Keep the
+        # requested thickness in the patch if the LED is later enlarged.
+        set width [expr {min($stroke,int($size/3))*$z}]
+        shape $c $kind $x $y $side $rgb [list $id $id.body] $width $outline
+        if {$label ne "" && $label ne "empty"} {
+            caption $c [list $id $id.label] [expr {$x+$dx*$z}] [expr {$y+$dy*$z}] \
+                [decode $label] [decode $family] [expr {$fontsize*$z}] $ink
+        }
+    } else {
+        shape $c $kind $x $y $side $rgb [list $id $id.body]
+    }
     if {!$topLevel} {return}
     set top [winfo toplevel $c]
     if {"B4LedMode" ni [bindtags $top]} {
@@ -154,7 +189,7 @@ proc ::b4led::draw {c id x y z size selected topLevel kind rgb} {
     }
 }
 
-# Receive names cross the GUI socket as a single, literal UTF-8 token.
+# Text fields cross the GUI socket as single, literal UTF-8 tokens.
 proc ::b4led::encode {s} {
     if {$s eq ""} {return empty}
     binary scan [encoding convertto utf-8 $s] H* hex
@@ -173,7 +208,7 @@ proc ::b4led::sync {id options} {
     set w .$id
     if {![winfo exists $w]} {return}
     foreach k $fields v $options {
-        if {$k eq "receive"} {set v [decode $v]}
+        if {$k in {receive label family}} {set v [decode $v]}
         if {$k eq "shape"} {
             $w.main.shape current [lsearch -exact $shapes $v]
         } else {
@@ -187,43 +222,71 @@ proc ::b4led::validColor {s} {
     return [regexp {^#[[:xdigit:]]{6}$} $s]
 }
 
+# The dialog owns its own sample. Typing here never changes a live LED.
 proc ::b4led::preview {w} {
     variable opt
     variable shapes
-    if {![winfo exists $w]} {return}
-    foreach k {ca cb} {
+    if {![winfo exists $w] || ![info exists opt($w,ink)]} {return}
+    foreach k {ca cb outline ink} {
         set v [string trim $opt($w,$k)]
         if {![validColor $v]} {return}
-        $w.range.sw$k configure -background $v
-        scan $v "#%2x%2x%2x" r g b
-        set rgb($k) [list $r $g $b]
+        $opt($w,swatch,$k) configure -background $v
+        if {$k in {ca cb}} {
+            scan $v "#%2x%2x%2x" r g b
+            set rgb($k) [list $r $g $b]
+        }
+    }
+    foreach k {size stroke dx dy fontsize} lo {8 0 -4096 -4096 6} hi {2048 2048 4096 4096 72} {
+        set v [string trim $opt($w,$k)]
+        if {![regexp {^-?[0-9]{1,5}$} $v] || [scan $v %d n] != 1} {return}
+        set $k [expr {min($hi,max($lo,$n))}]
     }
     set c $w.range.ramp
     set kind [lindex $shapes [$w.main.shape current]]
+    set outline [string trim $opt($w,outline)]
+    set thickness [expr {min($stroke,int($size/3))}]
+    if {$thickness < $stroke} {
+        $w.outline.hint configure -text "At this size the outline is limited to $thickness px to keep the fill visible."
+    } else {
+        $w.outline.hint configure -text "Set width to 0 to hide the outline."
+    }
     $c delete all
     set width [winfo width $c]
     if {$width < 2} {set width [$c cget -width]}
-    # No interpolation is defined for identical endpoints.
-    if {[scan $opt($w,a) %f aValue] == 1 && [scan $opt($w,b) %f bValue] == 1
-        && $aValue == $bValue} {
-        shape $c $kind 12 9 20 [string trim $opt($w,ca)] sample
+    set equal [expr {[scan $opt($w,a) %f aValue] == 1 && [scan $opt($w,b) %f bValue] == 1
+        && $aValue == $bValue}]
+    set pen [expr {min(6,$thickness)}]
+    if {$equal} {
+        set mid [string trim $opt($w,ca)]
+        shape $c $kind 12 9 20 $mid sample $pen $outline
         $c create text 44 19 -anchor w -font TkDefaultFont -fill #202020 \
             -text "Equal values keep the LED at color A."
-        return
-    }
-    for {set i 0} {$i < 9} {incr i} {
-        set fill "#"
-        foreach a $rgb(ca) b $rgb(cb) {
-            append fill [format %02x [expr {round($a+($b-$a)*$i*0.125)}]]
+    } else {
+        for {set i 0} {$i < 9} {incr i} {
+            set fill "#"
+            foreach a $rgb(ca) b $rgb(cb) {
+                append fill [format %02x [expr {round($a+($b-$a)*$i*0.125)}]]
+            }
+            if {$i == 4} {set mid $fill}
+            shape $c $kind [expr {round(12+($width-44)*$i*0.125)}] 9 20 $fill sample $pen $outline
         }
-        shape $c $kind [expr {round(12+($width-44)*$i*0.125)}] 9 20 $fill sample
     }
+    set c $w.label.sample
+    $c delete all
+    set side [expr {min(46,$size)}]
+    set left [expr {max(12,12-$dx)}]
+    set top [expr {round((100-$side)*0.5)}]
+    # Fit the sample in the preview when a label is placed to the left.
+    set left [expr {min($left,max(12,[winfo width $c]-$side-12))}]
+    shape $c $kind $left $top $side $mid sample [expr {min($thickness,int($side/3))}] $outline
+    caption $c sampleLabel [expr {$left+$dx}] [expr {$top+$dy}] \
+        $opt($w,label) $opt($w,family) $fontsize [string trim $opt($w,ink)]
 }
 
 proc ::b4led::choose {w k} {
     variable opt
     set v [string trim $opt($w,$k)]
-    if {![validColor $v]} {set v [$w.range.sw$k cget -background]}
+    if {![validColor $v]} {set v [$opt($w,swatch,$k) cget -background]}
     set v [tk_chooseColor -parent $w -initialcolor $v -title "Choose LED color"]
     if {$v ne "" && [winfo exists $w]} {
         set opt($w,$k) $v
@@ -239,12 +302,15 @@ proc ::b4led::apply {w close} {
     variable fields
     variable opt
     variable shapes
-    set size [string trim $opt($w,size)]
-    if {![regexp {^[0-9]{1,4}$} $size] || [scan $size %d n] != 1 || $n < 8 || $n > 2048} {
-        warn $w "Size must be a whole number from 8 to 2048 pixels."
-        return
+    foreach k {size stroke dx dy fontsize} title {Size {Outline width} {X offset} {Y offset} {Font size}} \
+            lo {8 0 -4096 -4096 6} hi {2048 2048 4096 4096 72} {
+        set v [string trim $opt($w,$k)]
+        if {![regexp {^-?[0-9]{1,5}$} $v] || [scan $v %d n] != 1 || $n < $lo || $n > $hi} {
+            warn $w "$title must be a whole number from $lo to $hi pixels."
+            return
+        }
+        set opt($w,$k) $n
     }
-    set opt($w,size) $n
     foreach k {a b initial} label {{Value A} {Value B} {Initial value}} {
         set v [string trim $opt($w,$k)]
         if {[string length $v] > 64 ||
@@ -256,7 +322,7 @@ proc ::b4led::apply {w close} {
         }
         set opt($w,$k) $value
     }
-    foreach k {ca cb} {
+    foreach k {ca cb outline ink} {
         set v [string trim $opt($w,$k)]
         if {![validColor $v]} {
             warn $w "Use six hexadecimal digits for each color, for example #ff4000."
@@ -264,16 +330,17 @@ proc ::b4led::apply {w close} {
         }
         set opt($w,$k) [string tolower $v]
     }
-    set name $opt($w,receive)
-    if {[string length [encoding convertto utf-8 $name]] > 240 || [regexp {[[:cntrl:]]} $name]} {
-        warn $w "Use a single line of up to 240 UTF-8 bytes for the receive symbol."
-        return
-    }
     set opt($w,shape) [lindex $shapes [$w.main.shape current]]
     set args {}
     foreach k $fields {
         set v $opt($w,$k)
-        if {$k eq "receive"} {set v [encode $v]}
+        if {$k in {receive label family}} {
+            if {[string length [encoding convertto utf-8 $v]] > 240 || [regexp {[[:cntrl:]]} $v]} {
+                warn $w "Use one line of up to 240 UTF-8 bytes for the $k field."
+                return
+            }
+            set v [encode $v]
+        }
         lappend args $v
     }
     pdsend [list [string range $w 1 end] _apply {*}$args]
@@ -283,6 +350,22 @@ proc ::b4led::apply {w close} {
 proc ::b4led::closed {w actual} {
     variable opt
     if {$actual eq $w} {array unset opt "$w,*"}
+}
+
+# All four colors have the same swatch, hex editor and system color picker.
+proc ::b4led::colorField {w f k title row column} {
+    variable opt
+    set opt($w,swatch,$k) $f.sw$k
+    ttk::label $f.l$k -text $title
+    frame $f.sw$k -width 30 -height 23 -borderwidth 1 -relief sunken -cursor hand2
+    ttk::entry $f.$k -textvariable ::b4led::opt($w,$k) -width 9
+    ttk::button $f.pick$k -text "Choose..." -width 9 -command [list ::b4led::choose $w $k]
+    foreach widget [list $f.l$k $f.sw$k $f.$k $f.pick$k] {
+        grid $widget -row $row -column $column -padx 3 -pady 3 -sticky ew
+        incr column
+    }
+    bind $f.sw$k <Button-1> [list ::b4led::choose $w $k]
+    bind $f.$k <KeyRelease> [list ::b4led::preview $w]
 }
 
 proc ::b4led::properties {id options bits} {
@@ -302,11 +385,13 @@ proc ::b4led::properties {id options bits} {
     bind $w <Return> [list ::b4led::apply $w 1]
     bind $w <Destroy> [list ::b4led::closed $w %W]
 
-    ttk::frame $w.main -padding {2 4}
-    ttk::labelframe $w.range -text "Range and colors" -padding {10 8}
+    ttk::frame $w.main -padding {2 2}
+    ttk::labelframe $w.range -text "Range and colors" -padding {9 5}
+    ttk::labelframe $w.outline -text "Outline" -padding {9 5}
+    ttk::labelframe $w.label -text "Label" -padding {9 5}
     ttk::frame $w.input -padding {2 2}
     ttk::frame $w.buttons
-    pack $w.main $w.range $w.input $w.buttons -side top -fill x -padx 12 -pady 6
+    pack $w.main $w.range $w.outline $w.label $w.input $w.buttons -side top -fill x -padx 12 -pady 5
     set f $w.main
     ttk::label $f.sz -text "Size (px)"
     ttk::entry $f.size -textvariable ::b4led::opt($w,size) -width 6
@@ -316,26 +401,60 @@ proc ::b4led::properties {id options bits} {
     grid columnconfigure $f 2 -weight 1
     grid $f.sh -sticky e
     bind $f.shape <<ComboboxSelected>> [list ::b4led::preview $w]
+    bind $f.size <KeyRelease> [list ::b4led::preview $w]
 
     set f $w.range
     foreach k {a b} letter {A B} row {0 1} {
         ttk::label $f.l$k -text "Value $letter"
         ttk::entry $f.$k -textvariable ::b4led::opt($w,$k) -width 11
-        ttk::label $f.lc$k -text "Color $letter"
-        frame $f.swc$k -width 31 -height 23 -borderwidth 1 -relief sunken -cursor hand2
-        ttk::entry $f.c$k -textvariable ::b4led::opt($w,c$k) -width 9
-        ttk::button $f.pick$k -text "Choose..." -width 9 -command [list ::b4led::choose $w c$k]
-        grid $f.l$k $f.$k $f.lc$k $f.swc$k $f.c$k $f.pick$k -row $row -padx 3 -pady 4 -sticky ew
-        grid $f.lc$k -padx {14 3}
-        bind $f.swc$k <Button-1> [list ::b4led::choose $w c$k]
-        bind $f.c$k <KeyRelease> [list ::b4led::preview $w]
+        grid $f.l$k $f.$k -row $row -padx 3 -pady 3 -sticky ew
+        colorField $w $f c$k "Color $letter" $row 2
         bind $f.$k <KeyRelease> [list ::b4led::preview $w]
     }
     grid columnconfigure $f 1 -weight 1
     canvas $f.ramp -height 38 -width 340 -background #eeeeee \
         -highlightthickness 1 -highlightbackground #bdbdbd
-    grid $f.ramp -row 2 -column 0 -columnspan 6 -padx 3 -pady {9 3} -sticky ew
+    grid $f.ramp -row 2 -column 0 -columnspan 6 -padx 3 -pady {7 3} -sticky ew
     bind $f.ramp <Configure> [list ::b4led::preview $w]
+
+    set f $w.outline
+    ttk::label $f.lstroke -text "Width (px)"
+    ttk::spinbox $f.stroke -from 0 -to 2048 -width 5 -textvariable ::b4led::opt($w,stroke) \
+        -command [list ::b4led::preview $w]
+    grid $f.lstroke $f.stroke -row 0 -padx 3 -pady 3 -sticky ew
+    colorField $w $f outline "Color" 0 2
+    ttk::label $f.hint -text "Set width to 0 to hide the outline."
+    grid $f.hint -row 1 -column 0 -columnspan 6 -sticky w -padx 3 -pady 2
+    grid columnconfigure $f 1 -weight 1
+    bind $f.stroke <KeyRelease> [list ::b4led::preview $w]
+
+    set f $w.label
+    ttk::label $f.ltext -text "Text"
+    ttk::entry $f.text -textvariable ::b4led::opt($w,label)
+    grid $f.ltext -row 0 -column 0 -sticky w -padx 3 -pady 3
+    grid $f.text -row 0 -column 1 -columnspan 4 -sticky ew -padx 3 -pady 3
+    bind $f.text <KeyRelease> [list ::b4led::preview $w]
+    foreach k {dx dy fontsize} title {{X offset} {Y offset} {Size (px)}} row {1 1 2} col {0 2 2} {
+        ttk::label $f.l$k -text $title
+        ttk::entry $f.$k -textvariable ::b4led::opt($w,$k) -width 5
+        grid $f.l$k -row $row -column $col -sticky ew -padx 3 -pady 3
+        grid $f.$k -row $row -column [expr {$col+1}] -sticky ew -padx 3 -pady 3
+        bind $f.$k <KeyRelease> [list ::b4led::preview $w]
+    }
+    ttk::combobox $f.family -state readonly -width 13 -textvariable ::b4led::opt($w,family) \
+        -values [linsert [lsort -dictionary [font families]] 0 Pd]
+    grid $f.family -row 2 -column 0 -columnspan 2 -padx 3 -pady 3 -sticky ew
+    bind $f.family <<ComboboxSelected>> [list ::b4led::preview $w]
+    ttk::frame $f.color
+    grid $f.color -row 3 -column 0 -columnspan 4 -sticky ew
+    colorField $w $f.color ink "Color" 0 0
+    grid columnconfigure $f.color 2 -weight 1
+    grid columnconfigure $f {1 3} -weight 1
+    canvas $f.sample -width 136 -height 100 -background white -highlightthickness 1 \
+        -highlightbackground #bdbdbd
+    grid $f.sample -row 1 -column 4 -rowspan 3 -padx {10 3} -pady 3 -sticky nsew
+    grid columnconfigure $f 4 -weight 2
+    bind $f.sample <Configure> [list ::b4led::preview $w]
 
     set f $w.input
     foreach k {initial receive} title {{Initial value} {Receive symbol}} {

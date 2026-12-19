@@ -6,15 +6,43 @@ No DSP, metronome or external GUI library is needed.
 
 ## Install
 
-In the Pd32 archive, open your platform folder. Merge its **b4Lib** contents
-into the installed b4Lib directory. Keep **led.tcl** and **led-help.pd**
-beside the binary. Put the parent directory of b4Lib on Pd's search path.
+In the Pd32 archive, open your platform folder. Quit Pd and merge the files
+inside **b4Lib** into your installed b4Lib directory. Replace the binary and
+**led.tcl** together, and keep the new **led-help.pd** beside them. Restart
+Pd with the parent directory of b4Lib on the search path.
 Use the normal Tcl/Tk GUI in Pd Vanilla. Pd32 refers to Pd's float precision,
 including standard Pd on 64-bit computers.
 
 Create `[b4Lib/led]` and connect a number box. Send 0, 0.5 and 1 to see
 black, half red (#800000) and full red. Right-click and choose **Help** to
-try all six shapes, a reversed range and a local receive symbol.
+try all six shapes with labels and outlines, a reversed range and a local
+receive symbol. Existing patches open with their original appearance.
+
+## Label and outline
+
+Right-click the LED and choose **Properties**. The gradient shows the outline
+across the range. A separate sample shows the label beside the midpoint color.
+The previews are compact. Use **Apply** to check the actual size and placement
+in the patch.
+
+- **Label** starts blank. Enter text to show it, or clear the field to remove
+  the text item entirely. Choose the font, size in pixels and text color.
+  The default font follows Pd. X and Y offsets place the left center of the
+  text relative to the LED's top-left corner. Positive X moves right, positive
+  Y moves down. For example, on a 20 px LED, X = 26 and Y = 10 put the label
+  to its right. The default offsets of 0 and -10 place it above the LED.
+  The label follows the LED when moved. Select the shape to move it.
+- **Outline** starts black with a width of 0, which disables it. Set the
+  width to 1 or 2 pixels for a thin border in the chosen color. The stroke
+  follows the shape inside its original footprint. Its displayed width is
+  limited to one third of the side, rounded down, to leave a visible fill.
+  The requested width stays saved when you shrink the LED and takes effect
+  again when there is room.
+
+Only the fill responds to values. The outline uses Tk's built-in shape stroke,
+so no separate frame item is created. The float handler sends no label or
+outline commands. Labels and strokes follow Pd zoom, also on graph-on-parent
+displays. Leave room for the label in the parent view.
 
 ## Editing
 
@@ -39,6 +67,8 @@ try all six shapes, a reversed range and a local receive symbol.
 ## Creation arguments
 
 Each argument is optional. Supply them in order up to the last one you need.
+The first eight arguments keep their original meanings. Saving omits trailing
+style defaults. Patches using the added fields require the updated external.
 
 | Position | Meaning | Default | Accepted values |
 | --- | --- | --- | --- |
@@ -50,17 +80,28 @@ Each argument is optional. Supply them in order up to the last one you need.
 | 6 | Color A | #000000 | #RRGGBB |
 | 7 | Color B | #ff0000 | #RRGGBB |
 | 8 | Receive symbol | empty | Optional Pd symbol |
+| 9 | Outline width | 0 | Integer from 0 to 2048 px |
+| 10 | Outline color | #000000 | #RRGGBB |
+| 11 | Label | empty | Optional text |
+| 12 | Label X offset | 0 | Integer from -4096 to 4096 px |
+| 13 | Label Y offset | -10 | Integer from -4096 to 4096 px |
+| 14 | Label font | Pd | Pd or a font family |
+| 15 | Label size | 12 | Integer from 6 to 72 px |
+| 16 | Label color | #000000 | #RRGGBB |
 
 ```
 [b4Lib/led 0.5]
 [b4Lib/led 100 32 square 100 1999 #152b37 #00af8e]
 [b4Lib/led 0 26 right 2 -2 #24549e #ff922b status]
+[b4Lib/led 0 20 circle 0 1 #ffffff #ff4400 empty 2 #182d41 Gate 26 10]
 ```
 
-Use Properties for names containing dollar arguments, spaces or punctuation.
+Use Properties for labels and names containing dollar arguments, spaces or punctuation.
 As with grmeter, the saved patch encodes these as @ followed by hexadecimal
 UTF-8 so that local dollar arguments expand anew on load. The dialog shows
-plain text and accepts up to 240 UTF-8 bytes on one line.
+plain text and accepts up to 240 UTF-8 bytes on one line. For instance, a
+label of `$0-Gate` shows the local Pd instance number followed by `-Gate`.
+To show the literal word `empty` as a label, enter it in Properties.
 
 ## Numeric behavior and redraws
 

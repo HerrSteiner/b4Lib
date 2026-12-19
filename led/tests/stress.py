@@ -25,8 +25,10 @@ with tempfile.TemporaryDirectory() as work:
     for i in range(512):
         a, b = endpoints[i % 6]
         shape = ["circle", "square", "up", "down", "right", "left"][i % 6]
+        style = ["", " 2", " 0 #000000 @24302d6c6564",
+                 " 3 #111111 @c38562656e2067617465 3 -8 Pd 11 #224466"][i % 4]
         lines.append(f"#X obj {i%32*20} {i//32*20} led 0 18 {shape} {a} {b} "
-                     "#7f23fe #ff0000 b4-stress;")
+                     f"#7f23fe #ff0000 b4-stress{style};")
     lines += ["#X restore 120 140 pd bank;", "#X connect 0 0 1 0;",
               "#X connect 1 2 2 0;", "#X connect 1 1 3 0;", "#X connect 1 0 4 0;"]
     patch = folder / "test.pd"
