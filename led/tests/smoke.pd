@@ -1,0 +1,14 @@
+#N canvas 60 40 530 300 12;
+#X obj 30 25 loadbang;
+#X msg 30 68 -1 \, 0 \, 0.5 \, 0.5 \, 2;
+#X obj 30 110 b4Lib/led;
+#X obj 175 110 b4Lib/led 0 32 right 2 -2 #0040ff #ff8000 b4-led-test;
+#X obj 258 110 b4Lib/led 0 20 square 1 1 #000000 #ffffff b4-led-test;
+#X msg 275 68 \; b4-led-test -2;
+#X obj 397 110 delay 10;
+#X msg 397 150 \; pd quit;
+#X connect 0 0 1 0;
+#X connect 0 0 5 0;
+#X connect 0 0 6 0;
+#X connect 1 0 2 0;
+#X connect 6 0 7 0;
