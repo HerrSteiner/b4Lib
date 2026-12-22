@@ -7,6 +7,7 @@ namespace eval ::b4led {
     variable fields {initial size shape a b ca cb receive stroke outline label dx dy family fontsize ink}
     variable shapes {circle square up down left right}
     variable labels {Circle Square {Triangle up} {Triangle down} {Triangle left} {Triangle right}}
+    variable aqua [expr {[tk windowingsystem] eq "aqua"}]
 }
 
 # Only this path runs while the incoming value changes.
@@ -15,12 +16,24 @@ proc ::b4led::color {c id rgb} {
 }
 
 proc ::b4led::shape {c kind x y side rgb tags {width 0} {outline {}}} {
-    # Tk centers its outline on the path. Inset that path to keep the
-    # footprint fixed. Explicitly clear the outline for zero-width strokes.
+    variable aqua
     if {$width > 0} {
-        set x [expr {$x+0.5*$width}]
-        set y [expr {$y+0.5*$width}]
+        # Tk rounds coordinates before drawing. An odd stroke already
+        # extends one pixel farther right/bottom, so break half-pixel
+        # ties downward. Keep the fraction for Pd 0.57's later canvas
+        # scaling (e.g. a 1 px stroke at 2x needs a full 1 px inset).
+        set inset [expr {0.5*$width - (int($width) % 2) * 1.0e-6}]
+        set x [expr {$x+$inset}]
+        set y [expr {$y+$inset}]
         set side [expr {$side-$width}]
+    } elseif {$aqua && $kind ne "square"} {
+        # Tk Aqua 8.6 can reuse a width-1 graphics context for an
+        # unoutlined fill, depending on its color. XFillArc and
+        # XFillPolygon then add half a pixel to both coordinates.
+        # An explicit even width isolates this fill from that cache
+        # entry. The stroke is transparent and takes no space inside.
+        set width 2
+        set outline systemTransparent
     } else {
         set outline {}
     }
